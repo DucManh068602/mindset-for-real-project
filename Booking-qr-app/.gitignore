@@ -3,7 +3,7 @@ node_modules/
 
 # Bỏ qua file chứa mật khẩu / secret key
 .env
-.env.*
+.env
 package-lock.json
 
 # File rác hệ điều hành & editor
