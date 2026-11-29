@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đặt Sân Cầu Lông - Badminton Pass</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-800">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+    const socket = io('http://localhost:5000');
+
+    // Component vẽ mã QR có viền trắng chống lóa & nút tải ảnh
+    function BookingQR({ value, orderId, username }) {
+      const qrRef = useRef(null);
+
+      useEffect(() => {
+        if (qrRef.current && value) {
+          qrRef.current.innerHTML = "";
+          new QRCode(qrRef.current, {
+            text: value,
+            width: 210,
+            height: 210,
+            colorDark: "#0f172a",
+            colorLight: "#ffffff",
+            correctLevel: QRCode.CorrectLevel.H
+          });
+        }
+      }, [value]);
+
+      const handleDownload = () => {
+        const canvas = qrRef.current?.querySelector('canvas');
+        if (!canvas) return;
+
+        // Thêm viền trắng (Quiet Zone) giúp camera Kiosk đọc cực nhạy
+        const padded = document.createElement('canvas');
+        padded.width = canvas.width + 48;
+        padded.height = canvas.height + 48;
+        const ctx = padded.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, padded.width, padded.height);
+        ctx.drawImage(canvas, 24, 24);
+
+        const link = document.createElement('a');
+        link.href = padded.toDataURL('image/png');
+        link.download = `QR-${username}-${orderId.slice(-5)}.png`;
+        link.click();
+      };
+
+      return (
+        <div className="flex flex-col items-center">
+          <div ref={qrRef} className="p-4 bg-white rounded-2xl shadow-inner border border-slate-200" />
+          <p className="text-[11px] text-slate-400 mt-2 font-mono">
+            Định danh QR: <strong className="text-slate-700">{username}</strong>
+          </p>
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="mt-2.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl shadow transition flex items-center gap-1.5"
+          >
+            <span>⬇</span> Tải ảnh mã QR về điện thoại
+          </button>
+        </div>
+      );
+    }
+
+    function BookingPage() {
+      const token = localStorage.getItem('jwt_token');
+      const userInfo = JSON.parse(localStorage.getItem('user_info') || 'null');
+
+      // Nếu chưa đăng nhập thì chuyển ngay sang trang đăng nhập
+      if (!token || !userInfo) {
+        window.location.href = './auth.html';
+        return null;
+      }
+
+      const now = new Date();
+      const [form, setForm] = useState({
+        courtName: 'Sân Cầu Lông Số 1',
+        date: now.toISOString().split('T')[0],
+        startHour: now.toTimeString().slice(0, 5),
+        durationMinutes: 60
+      });
+
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState('');
+      const [bookingData, setBookingData] = useState(null);
+      const [checkInAlert, setCheckInAlert] = useState(null);
+
+      // Lắng nghe sự kiện Socket.io real-time khi máy quét quét xong đơn này
+      useEffect(() => {
+        if (!bookingData) return;
+
+        const orderId = bookingData.order._id;
+        socket.emit('join-order-room', orderId);
+
+        socket.on('qr-scanned-success', (payload) => {
+          setCheckInAlert(payload);
+        });
+
+        return () => socket.off('qr-scanned-success');
+      }, [bookingData]);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        setLoading(true);
+
+        try {
+          const res = await fetch('http://localhost:5000/api/orders', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({
+              courtName: form.courtName,
+              date: form.date,
+              startHour: form.startHour,
+              durationMinutes: Number(form.durationMinutes)
+            })
+          });
+
+          if (res.status === 401 || res.status === 403) {
+            localStorage.clear();
+            window.location.href = './auth.html';
+            return;
+          }
+
+          const result = await res.json();
+          if (!result.success) {
+            setError(result.message);
+          } else {
+            setBookingData(result.data);
+            setCheckInAlert(null);
+          }
+        } catch (err) {
+          setError('Không thể kết nối tới Server Backend (cổng 5000)!');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const handleLogout = () => {
+        localStorage.clear();
+        window.location.href = './auth.html';
+      };
+
+      return (
+        <div className="max-w-lg mx-auto py-8 px-4">
+          {/* Thanh điều hướng */}
+          <nav className="flex justify-between items-center bg-white px-5 py-3.5 rounded-2xl shadow-sm border border-slate-200 mb-6">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-sm">
+                {userInfo.fullName.charAt(0).toUpperCase()}
+              </div>
+              <div>
+                <p className="font-bold text-slate-800 text-xs">{userInfo.fullName}</p>
+                <p className="text-[11px] font-mono text-slate-400">@{userInfo.username}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <a href="./user.html" className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition">
+                Vé của tôi
+              </a>
+              <a href="./scanner.html" target="_blank" className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition">
+                📷 Máy Quét
+              </a>
+              <button onClick={handleLogout} className="px-2.5 py-1.5 text-rose-600 hover:bg-rose-50 rounded-xl transition">
+                Thoát
+              </button>
+            </div>
+          </nav>
+
+          {/* Khung chính */}
+          <div className="bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
+            {!bookingData ? (
+              /* GIAO DIỆN 1: FORM ĐẶT SÂN */
+              <div className="p-6">
+                <h1 className="text-xl font-bold text-slate-800 mb-1">Đặt Sân Cầu Lông</h1>
+                <p className="text-xs text-slate-500 mb-5">
+                  Sau khi đặt sân, hệ thống sẽ cấp mã QR cá nhân và mã mời để chia sẻ cho nhóm bạn.
+                </p>
+
+                {error && (
+                  <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-600 text-xs rounded-xl font-medium">
+                    {error}
+                  </div>
+                )}
+
+                <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Chọn sân thi đấu</label>
+                    <select
+                      className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+                      value={form.courtName}
+                      onChange={e => setForm({ ...form, courtName: e.target.value })}
+                    >
+                      <option value="Sân Cầu Lông Số 1">Sân Cầu Lông Số 1 (Thảm tiêu chuẩn)</option>
+                      <option value="Sân Cầu Lông Số 2">Sân Cầu Lông Số 2 (Thảm tiêu chuẩn)</option>
+                      <option value="Sân Cầu Lông VIP 3">Sân Cầu Lông VIP 3 (Điều hòa)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Ngày đặt sân</label>
+                    <input
+                      type="date"
+                      required
+                      className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                      value={form.date}
+                      onChange={e => setForm({ ...form, date: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Giờ bắt đầu</label>
+                      <input
+                        type="time"
+                        required
+                        className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                        value={form.startHour}
+                        onChange={e => setForm({ ...form, startHour: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Thời lượng</label>
+                      <select
+                        className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+                        value={form.durationMinutes}
+                        onChange={e => setForm({ ...form, durationMinutes: e.target.value })}
+                      >
+                        <option value={2}>2 phút (Test cảnh báo)</option>
+                        <option value={60}>60 phút (1 tiếng)</option>
+                        <option value={90}>90 phút (1.5 tiếng)</option>
+                        <option value={120}>120 phút (2 tiếng)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition mt-2"
+                  >
+                    {loading ? 'Đang tạo đơn...' : 'Xác Nhận Đặt Sân & Nhận QR'}
+                  </button>
+                </form>
+              </div>
+            ) : (
+              /* GIAO DIỆN 2: VÉ ĐIỆN TỬ & MÃ MỜI SAU KHI ĐẶT THÀNH CÔNG */
+              <div>
+                <div className="p-5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-center">
+                  <span className="inline-block px-2.5 py-0.5 bg-white/20 rounded-full text-[11px] font-semibold mb-1">
+                    ĐẶT SÂN THÀNH CÔNG
+                  </span>
+                  <h2 className="text-xl font-bold">{bookingData.order.courtName}</h2>
+                  <p className="text-xs text-blue-100 mt-0.5">
+                    {new Date(bookingData.order.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} -{' '}
+                    {new Date(bookingData.order.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} •{' '}
+                    {new Date(bookingData.order.startTime).toLocaleDateString('vi-VN')}
+                  </p>
+                </div>
+
+                <div className="p-6 space-y-5">
+                  {/* Trạng thái check-in real-time */}
+                  {checkInAlert ? (
+                    <div className="p-4 bg-emerald-50 border-2 border-emerald-500 rounded-2xl text-center">
+                      <p className="font-extrabold text-emerald-800 text-sm">✅ ĐÃ CHECK-IN VÀO SÂN!</p>
+                      <p className="text-xs text-emerald-700 mt-0.5">
+                        Quét bởi <strong>{checkInAlert.scannedBy}</strong> lúc {new Date(checkInAlert.scannedAt).toLocaleTimeString()}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-center text-xs text-amber-800">
+                      ⏳ Đang chờ quét mã tại cổng sân...
+                    </div>
+                  )}
+
+                  {/* Mã mời chia sẻ cho nhóm bạn */}
+                  <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-2xl flex justify-between items-center">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-indigo-600 block">
+                        Mã mời bạn bè cùng nhóm:
+                      </span>
+                      <span className="text-lg font-extrabold font-mono text-indigo-950 tracking-wider">
+                        {bookingData.order.inviteCode}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(bookingData.order.inviteCode);
+                        alert('Đã copy mã mời: ' + bookingData.order.inviteCode);
+                      }}
+                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition"
+                    >
+                      Copy Mã
+                    </button>
+                  </div>
+
+                  {/* Mã QR cá nhân */}
+                  <BookingQR
+                    value={bookingData.qrCodeData}
+                    orderId={bookingData.order._id}
+                    username={userInfo.username}
+                  />
+
+                  <div className="flex gap-3 pt-2">
+                    <button
+                      onClick={() => setBookingData(null)}
+                      className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+                    >
+                      + Đặt sân khác
+                    </button>
+                    <a
+                      href="./user.html"
+                      className="flex-1 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-xl text-center transition"
+                    >
+                      Quản lý vé →
+                    </a>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<BookingPage />);
+  </script>
+</body>
+</html>

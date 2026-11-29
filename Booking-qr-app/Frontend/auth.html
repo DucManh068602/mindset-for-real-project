@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đăng Nhập & Đăng Ký - Badminton Pass</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div id="root" class="w-full max-w-md"></div>
+
+  <script type="text/babel">
+    const { useState } = React;
+
+    function AuthPage() {
+      const [isRegister, setIsRegister] = useState(false);
+      const [form, setForm] = useState({ username: '', fullName: '', password: '' });
+      const [error, setError] = useState('');
+      const [loading, setLoading] = useState(false);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        setLoading(true);
+
+        const endpoint = isRegister ? '/api/auth/register' : '/api/auth/login';
+        try {
+          const res = await fetch(`http://localhost:5000${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(form)
+          });
+          const result = await res.json();
+
+          if (!result.success) {
+            setError(result.message);
+          } else {
+            // Lưu Token và thông tin User thật
+            localStorage.setItem('jwt_token', result.data.token);
+            localStorage.setItem('user_info', JSON.stringify(result.data.user));
+            window.location.href = './user.html';
+          }
+        } catch (err) {
+          setError('Không thể kết nối tới Server Backend!');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div className="bg-white p-8 rounded-3xl shadow-xl border border-slate-200">
+          <div className="text-center mb-6">
+            <div className="w-12 h-12 bg-blue-600 text-white rounded-2xl flex items-center justify-center text-2xl mx-auto mb-3 shadow-md">
+              🏸
+            </div>
+            <h1 className="text-2xl font-bold text-slate-800">
+              {isRegister ? 'Tạo Tài Khoản Mới' : 'Đăng Nhập Hệ Thống'}
+            </h1>
+            <p className="text-xs text-slate-500 mt-1">
+              Mỗi tài khoản sẽ được cấp mã QR định danh HMAC riêng khi vào sân
+            </p>
+          </div>
+
+          {error && (
+            <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-600 text-xs rounded-xl font-medium">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+            {isRegister && (
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Họ và tên</label>
+                <input
+                  type="text" required placeholder="VD: Nguyễn Văn Nam"
+                  className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                  value={form.fullName}
+                  onChange={e => setForm({ ...form, fullName: e.target.value })}
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="font-semibold text-slate-700 block mb-1">Tên đăng nhập (User ID)</label>
+              <input
+                type="text" required placeholder="VD: nam_nguyen"
+                className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none font-mono"
+                value={form.username}
+                onChange={e => setForm({ ...form, username: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <label className="font-semibold text-slate-700 block mb-1">Mật khẩu</label>
+              <input
+                type="password" required placeholder="••••••••"
+                className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                value={form.password}
+                onChange={e => setForm({ ...form, password: e.target.value })}
+              />
+            </div>
+
+            <button
+              type="submit" disabled={loading}
+              className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition"
+            >
+              {loading ? 'Đang xử lý...' : (isRegister ? 'Đăng Ký Tài Khoản' : 'Đăng Nhập')}
+            </button>
+          </form>
+
+          <div className="mt-6 text-center text-xs text-slate-500">
+            {isRegister ? 'Đã có tài khoản?' : 'Chưa có tài khoản?'}{' '}
+            <button
+              onClick={() => { setIsRegister(!isRegister); setError(''); }}
+              className="text-blue-600 font-bold hover:underline"
+            >
+              {isRegister ? 'Đăng nhập ngay' : 'Đăng ký miễn phí'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<AuthPage />);
+  </script>
+</body>
+</html>

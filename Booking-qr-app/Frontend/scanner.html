@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiosk Check-in Sân Cầu Lông</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body class="bg-gradient-to-br from-slate-50 via-blue-50/40 to-emerald-50/40 text-slate-800 min-h-screen flex items-center justify-center p-4">
+  <div id="root" class="w-full max-w-2xl"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // Âm thanh phản hồi nhẹ nhàng chuẩn Kiosk
+    function playBeep(isSuccess) {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = isSuccess ? 'sine' : 'triangle';
+        osc.frequency.value = isSuccess ? 920 : 260;
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        osc.start();
+        osc.stop(ctx.currentTime + (isSuccess ? 0.14 : 0.3));
+      } catch (e) {}
+    }
+
+    // Component vẽ lại mã QR vừa quét lên thẻ kết quả
+    function ScannedQRPreview({ value }) {
+      const qrRef = useRef(null);
+
+      useEffect(() => {
+        if (qrRef.current && value) {
+          qrRef.current.innerHTML = "";
+          new QRCode(qrRef.current, {
+            text: value,
+            width: 132,
+            height: 132,
+            colorDark: "#0f172a",
+            colorLight: "#ffffff",
+            correctLevel: QRCode.CorrectLevel.H
+          });
+        }
+      }, [value]);
+
+      return (
+        <div className="flex flex-col items-center justify-center bg-white p-3 rounded-2xl border border-slate-200 shadow-sm shrink-0">
+          <div ref={qrRef} />
+          <span className="text-[10px] font-mono text-slate-400 mt-1.5 uppercase tracking-wider">
+            Mã QR Đã Quét
+          </span>
+        </div>
+      );
+    }
+
+    function KioskScanner() {
+      const [scanResult, setScanResult] = useState(null);
+      const [scannedRawQR, setScannedRawQR] = useState('');
+      const [cameraActive, setCameraActive] = useState(false);
+      const [isProcessing, setIsProcessing] = useState(false);
+      const html5QrCodeRef = useRef(null);
+
+      // Gửi chuỗi QR lên Server xác thực chữ ký HMAC 1 chiều
+      const verifyQRWithBackend = async (qrText) => {
+        if (isProcessing) return;
+        const cleanQR = qrText.trim();
+        setIsProcessing(true);
+        setScannedRawQR(cleanQR);
+
+        try {
+          const res = await fetch('http://localhost:5000/api/orders/check-in', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qrData: cleanQR })
+          });
+          const result = await res.json();
+          playBeep(result.success);
+          setScanResult(result);
+        } catch (err) {
+          playBeep(false);
+          setScanResult({
+            success: false,
+            code: 'NETWORK_ERROR',
+            message: 'Không thể kết nối tới máy chủ kiểm tra!'
+          });
+        } finally {
+          setIsProcessing(false);
+        }
+      };
+
+      const startCamera = async () => {
+        setScanResult(null);
+        setScannedRawQR('');
+        try {
+          const devices = await Html5Qrcode.getCameras();
+          if (!devices || devices.length === 0) {
+            alert('Không tìm thấy Camera. Vui lòng chọn ảnh QR để quét!');
+            return;
+          }
+          setCameraActive(true);
+          const html5QrCode = new Html5Qrcode("qr-video-box");
+          html5QrCodeRef.current = html5QrCode;
+
+          const backCam = devices.find(d =>
+            d.label.toLowerCase().includes('back') ||
+            d.label.toLowerCase().includes('environment')
+          );
+          const cameraId = backCam ? backCam.id : devices[0].id;
+
+          await html5QrCode.start(
+            cameraId,
+            { fps: 15, qrbox: { width: 240, height: 240 } },
+            async (decodedText) => {
+              await stopCamera();
+              verifyQRWithBackend(decodedText);
+            },
+            () => {}
+          );
+        } catch (err) {
+          setCameraActive(false);
+          alert('Trình duyệt chưa được cấp quyền sử dụng Camera!');
+        }
+      };
+
+      const stopCamera = async () => {
+        if (html5QrCodeRef.current) {
+          try {
+            await html5QrCodeRef.current.stop();
+            html5QrCodeRef.current.clear();
+          } catch (e) {}
+          html5QrCodeRef.current = null;
+        }
+        setCameraActive(false);
+      };
+
+      const handleFileUpload = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (cameraActive) await stopCamera();
+        setScanResult(null);
+
+        const fileScanner = new Html5Qrcode("qr-file-box");
+        try {
+          const decodedText = await fileScanner.scanFile(file, false);
+          fileScanner.clear();
+          verifyQRWithBackend(decodedText);
+        } catch (err) {
+          fileScanner.clear();
+          playBeep(false);
+          setScannedRawQR('');
+          setScanResult({
+            success: false,
+            code: 'UNREADABLE_QR',
+            message: 'Không nhận diện được mã QR trong ảnh. Vui lòng chọn ảnh rõ nét hơn!'
+          });
+        }
+        e.target.value = '';
+      };
+
+      const resetScanner = () => {
+        setScanResult(null);
+        setScannedRawQR('');
+      };
+
+      return (
+        <div className="bg-white/95 backdrop-blur-md border border-slate-200/80 rounded-3xl shadow-xl shadow-slate-200/60 overflow-hidden">
+          {/* Header Sáng Sạch */}
+          <div className="px-7 py-5 border-b border-slate-100 flex justify-between items-center bg-white">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center text-xl">
+                🏸
+              </div>
+              <div>
+                <h1 className="font-bold text-slate-800 text-base">Trạm Check-in Tự Động</h1>
+                <p className="text-xs text-slate-400">Xác thực vé điện tử qua chữ ký số HMAC</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                Sẵn sàng
+              </span>
+              <a href="./user.html" className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-600 hover:bg-slate-50 rounded-xl transition">
+                Trang Khách ↗
+              </a>
+            </div>
+          </div>
+
+          <div className="p-7">
+            {/* Vùng ẩn để đọc file ảnh */}
+            <div id="qr-file-box" style={{ position: 'absolute', left: '-9999px', width: '300px', height: '300px' }}></div>
+
+            {!scanResult ? (
+              /* MÀN HÌNH 1: CHỜ QUÉT MÃ QR */
+              <div className="space-y-5">
+                <div className="relative rounded-2xl overflow-hidden bg-slate-50 border-2 border-dashed border-slate-200 min-h-[280px] flex items-center justify-center">
+                  <div id="qr-video-box" className="w-full"></div>
+
+                  {!cameraActive && (
+                    <div className="text-center p-8 max-w-sm">
+                      <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-white shadow-sm border border-slate-100 flex items-center justify-center text-3xl">
+                        📷
+                      </div>
+                      <h2 className="text-base font-bold text-slate-800">Đưa mã QR vào khung quét</h2>
+                      <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                        Hệ thống tự động nhận diện thông tin sân và thành viên trong nhóm từ mã QR trên điện thoại của bạn.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3.5">
+                  {!cameraActive ? (
+                    <button
+                      onClick={startCamera}
+                      className="py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-2xl shadow-md shadow-blue-200 transition flex items-center justify-center gap-2"
+                    >
+                      <span>📷</span> Mở Camera Quét
+                    </button>
+                  ) : (
+                    <button
+                      onClick={stopCamera}
+                      className="py-3.5 px-4 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs rounded-2xl shadow-md shadow-rose-200 transition"
+                    >
+                      ⏹ Tắt Camera
+                    </button>
+                  )}
+
+                  <label className="py-3.5 px-4 bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-bold text-xs rounded-2xl cursor-pointer transition flex items-center justify-center gap-2">
+                    <span>🖼️</span> Tải Ảnh QR Lên
+                    <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
+                  </label>
+                </div>
+              </div>
+            ) : (
+              /* MÀN HÌNH 2: HIỂN THỊ KẾT QUẢ QUÉT + MÃ QR + THÔNG TIN SÂN */
+              <div className="space-y-5">
+                {/* Banner trạng thái */}
+                <div className={`p-4 rounded-2xl border flex items-center gap-4 ${
+                  scanResult.success
+                    ? (scanResult.warning
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-900')
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}>
+                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl font-bold shrink-0 shadow-sm ${
+                    scanResult.success
+                      ? (scanResult.warning ? 'bg-amber-500 text-white' : 'bg-emerald-500 text-white')
+                      : 'bg-rose-500 text-white'
+                  }`}>
+                    {scanResult.success ? '✓' : '✕'}
+                  </div>
+                  <div>
+                    <h2 className="font-extrabold text-base">
+                      {scanResult.success
+                        ? (scanResult.warning ? 'HỢP LỆ - SẮP HẾT GIỜ' : 'CHECK-IN THÀNH CÔNG')
+                        : 'TỪ CHỐI TRUY CẬP'}
+                    </h2>
+                    <p className="text-xs opacity-90 mt-0.5">{scanResult.message}</p>
+                  </div>
+                </div>
+
+                {/* Khối chi tiết: Mã QR vừa quét + Thông tin Sân */}
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row items-center gap-5">
+                  {scannedRawQR && <ScannedQRPreview value={scannedRawQR} />}
+
+                  {scanResult.data ? (
+                    <div className="flex-1 w-full space-y-3 text-xs">
+                      <div className="pb-2.5 border-b border-slate-200/80">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600">Thông tin sân thi đấu</span>
+                        <h3 className="text-lg font-extrabold text-slate-800 mt-0.5">{scanResult.data.courtName}</h3>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="bg-white p-2.5 rounded-xl border border-slate-100">
+                          <span className="text-slate-400 block text-[10px]">Người quét vào sân</span>
+                          <span className="font-bold text-emerald-600 font-mono text-sm">@{scanResult.data.scannedBy}</span>
+                        </div>
+                        <div className="bg-white p-2.5 rounded-xl border border-slate-100">
+                          <span className="text-slate-400 block text-[10px]">Thời lượng còn lại</span>
+                          <span className="font-bold text-slate-800 text-sm">{scanResult.data.remainingMinutes} phút</span>
+                        </div>
+                        <div className="bg-white p-2.5 rounded-xl border border-slate-100">
+                          <span className="text-slate-400 block text-[10px]">Chủ đơn đặt sân</span>
+                          <span className="font-semibold text-slate-700 font-mono">@{scanResult.data.booker}</span>
+                        </div>
+                        <div className="bg-white p-2.5 rounded-xl border border-slate-100">
+                          <span className="text-slate-400 block text-[10px]">Khung giờ</span>
+                          <span className="font-semibold text-slate-700">
+                            {scanResult.data.startTime
+                              ? `${new Date(scanResult.data.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${new Date(scanResult.data.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                              : 'Đang diễn ra'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex-1 text-center sm:text-left space-y-1.5">
+                      <span className="inline-block px-2.5 py-0.5 bg-rose-100 text-rose-700 text-[10px] font-bold rounded-md font-mono">
+                        MÃ LỖI: {scanResult.code || 'INVALID'}
+                      </span>
+                      <p className="text-sm font-bold text-slate-800">Không thể xác thực thông tin đơn sân</p>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        Mã QR này không hợp lệ, đã hết hạn sử dụng hoặc tài khoản không nằm trong danh sách thành viên được phép vào sân.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Nút quét tiếp */}
+                <button
+                  onClick={resetScanner}
+                  className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-2xl shadow-md transition"
+                >
+                  ↻ Quét Mã Tiếp Theo
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<KioskScanner />);
+  </script>
+</body>
+</html>

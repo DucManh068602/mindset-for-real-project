@@ -1,0 +1,13 @@
+# Bỏ qua mọi thư mục node_modules ở tất cả thư mục con
+node_modules/
+
+# Bỏ qua file chứa mật khẩu / secret key
+.env
+.env.*
+package-lock.json
+
+# File rác hệ điều hành & editor
+.DS_Store
+Thumbs.db
+.vscode/
+

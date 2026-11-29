@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vé Đặt Sân & Nhóm Của Tôi</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-800">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+    const socket = io('http://localhost:5000');
+
+    function TicketQR({ value, orderId, username }) {
+      const qrRef = useRef(null);
+
+      useEffect(() => {
+        if (qrRef.current && value) {
+          qrRef.current.innerHTML = "";
+          new QRCode(qrRef.current, {
+            text: value,
+            width: 210,
+            height: 210,
+            colorDark: "#0f172a",
+            colorLight: "#ffffff",
+            correctLevel: QRCode.CorrectLevel.H
+          });
+        }
+      }, [value]);
+
+      const downloadQR = () => {
+        const canvas = qrRef.current?.querySelector('canvas');
+        if (!canvas) return;
+        const padded = document.createElement('canvas');
+        padded.width = canvas.width + 48;
+        padded.height = canvas.height + 48;
+        const ctx = padded.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, padded.width, padded.height);
+        ctx.drawImage(canvas, 24, 24);
+
+        const link = document.createElement('a');
+        link.href = padded.toDataURL('image/png');
+        link.download = `QR-${username}-${orderId.slice(-5)}.png`;
+        link.click();
+      };
+
+      return (
+        <div className="flex flex-col items-center">
+          <div ref={qrRef} className="p-4 bg-white rounded-2xl shadow-inner border border-slate-200" />
+          <p className="text-[11px] text-slate-400 mt-2 font-mono">
+            Định danh QR: <strong className="text-slate-700">{username}</strong>
+          </p>
+          <button
+            onClick={downloadQR}
+            className="mt-2.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl shadow transition"
+          >
+            ⬇ Tải ảnh QR cá nhân
+          </button>
+        </div>
+      );
+    }
+
+    function UserDashboard() {
+      const token = localStorage.getItem('jwt_token');
+      const userInfo = JSON.parse(localStorage.getItem('user_info') || 'null');
+
+      // Nếu chưa đăng nhập -> đá về trang auth.html
+      if (!token || !userInfo) {
+        window.location.href = './auth.html';
+        return null;
+      }
+
+      const [tickets, setTickets] = useState([]);
+      const [selectedTicket, setSelectedTicket] = useState(null);
+      const [inviteInput, setInviteInput] = useState('');
+      const [joinMsg, setJoinMsg] = useState(null);
+      const [liveAlert, setLiveAlert] = useState(null);
+
+      useEffect(() => {
+        fetchTickets();
+      }, []);
+
+      useEffect(() => {
+        tickets.forEach(t => socket.emit('join-order-room', t.order._id));
+        socket.on('qr-scanned-success', (payload) => {
+          setLiveAlert(payload);
+          fetchTickets();
+        });
+        return () => socket.off('qr-scanned-success');
+      }, [tickets.length]);
+
+      const fetchTickets = async () => {
+        const res = await fetch('http://localhost:5000/api/orders/my-orders', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (res.status === 401 || res.status === 403) {
+          localStorage.clear();
+          window.location.href = './auth.html';
+          return;
+        }
+        const result = await res.json();
+        if (result.success) {
+          setTickets(result.data);
+          if (selectedTicket) {
+            const updated = result.data.find(item => item.order._id === selectedTicket.order._id);
+            if (updated) setSelectedTicket(updated);
+          }
+        }
+      };
+
+      const handleJoinGroup = async (e) => {
+        e.preventDefault();
+        setJoinMsg(null);
+        const res = await fetch('http://localhost:5000/api/orders/join', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({ inviteCode: inviteInput })
+        });
+        const result = await res.json();
+        setJoinMsg({ type: result.success ? 'success' : 'error', text: result.message });
+        if (result.success) {
+          setInviteInput('');
+          fetchTickets();
+        }
+      };
+
+      const handleLogout = () => {
+        localStorage.clear();
+        window.location.href = './auth.html';
+      };
+
+      return (
+        <div className="max-w-4xl mx-auto py-6 px-4">
+          {/* Header */}
+          <nav className="flex flex-wrap justify-between items-center bg-white px-5 py-3.5 rounded-2xl shadow-sm border border-slate-200 mb-6 gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold">
+                {userInfo.fullName.charAt(0).toUpperCase()}
+              </div>
+              <div>
+                <h1 className="font-bold text-slate-800 text-sm">{userInfo.fullName}</h1>
+                <p className="text-[11px] font-mono text-slate-500">@{userInfo.username}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <a href="./index.html" className="px-3.5 py-2 bg-blue-600 text-white rounded-xl hover:bg-blue-700">+ Đặt Sân</a>
+              <a href="./scanner.html" target="_blank" className="px-3.5 py-2 bg-slate-800 text-white rounded-xl hover:bg-slate-700">📷 Máy Quét</a>
+              <button onClick={handleLogout} className="px-3 py-2 bg-slate-100 text-slate-600 rounded-xl hover:bg-rose-50 hover:text-rose-600">Đăng xuất</button>
+            </div>
+          </nav>
+
+          {liveAlert && (
+            <div className="mb-6 p-4 bg-emerald-600 text-white rounded-2xl shadow-lg flex justify-between items-center">
+              <div>
+                <p className="font-bold text-sm">✅ CHECK-IN THÀNH CÔNG TẠI CỔNG!</p>
+                <p className="text-xs text-emerald-100">
+                  Thành viên <strong>{liveAlert.scannedBy}</strong> đã quét vào <strong>{liveAlert.courtName}</strong>
+                </p>
+              </div>
+              <button onClick={() => setLiveAlert(null)} className="px-3 py-1 bg-white/20 rounded-lg text-xs">Đóng</button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* CỘT TRÁI: NHẬP MÃ MỜI THAM GIA NHÓM BẠN */}
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 h-fit">
+              <h2 className="font-bold text-slate-800 text-sm mb-1">Tham Gia Nhóm Đặt Sân</h2>
+              <p className="text-xs text-slate-500 mb-3">
+                Nhập mã mời từ bạn bè để nhận mã QR định danh cá nhân của riêng bạn.
+              </p>
+
+              <form onSubmit={handleJoinGroup} className="space-y-2.5">
+                <input
+                  type="text" required placeholder="VD: INV-8A2F"
+                  className="w-full p-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase"
+                  value={inviteInput}
+                  onChange={e => setInviteInput(e.target.value)}
+                />
+                <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl transition">
+                  Nhận Vé & Mã QR Nhóm
+                </button>
+              </form>
+
+              {joinMsg && (
+                <p className={`mt-3 text-xs p-2.5 rounded-xl font-medium ${
+                  joinMsg.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'
+                }`}>
+                  {joinMsg.text}
+                </p>
+              )}
+            </div>
+
+            {/* CỘT PHẢI: VÉ ĐIỆN TỬ & DANH SÁCH ĐƠN */}
+            <div className="md:col-span-2">
+              {selectedTicket ? (
+                <div className="bg-white rounded-3xl shadow-md border border-slate-200 overflow-hidden">
+                  <div className="p-5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex justify-between items-center">
+                    <div>
+                      <span className="text-[11px] uppercase opacity-80">Vé Điện Tử Cá Nhân</span>
+                      <h3 className="text-xl font-bold">{selectedTicket.order.courtName}</h3>
+                    </div>
+                    <button onClick={() => setSelectedTicket(null)} className="px-3 py-1.5 bg-white/20 rounded-xl text-xs font-semibold">
+                      ← Quay lại
+                    </button>
+                  </div>
+
+                  <div className="p-6 space-y-5">
+                    {/* Hộp chia sẻ mã mời cho bạn bè */}
+                    <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-2xl flex justify-between items-center">
+                      <div>
+                        <p className="text-[11px] text-indigo-600 font-semibold uppercase">Mã mời bạn bè vào nhóm:</p>
+                        <p className="text-lg font-extrabold font-mono text-indigo-950 tracking-wider">
+                          {selectedTicket.order.inviteCode}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => { navigator.clipboard.writeText(selectedTicket.order.inviteCode); alert('Đã copy mã mời!'); }}
+                        className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-xl hover:bg-indigo-700"
+                      >
+                        Copy Mã
+                      </button>
+                    </div>
+
+                    <TicketQR
+                      value={selectedTicket.qrCodeData}
+                      orderId={selectedTicket.order._id}
+                      username={userInfo.username}
+                    />
+
+                    <div className="grid grid-cols-2 gap-3 text-xs pt-3 border-t border-slate-100">
+                      <div className="p-3 bg-slate-50 rounded-xl">
+                        <span className="text-slate-400 block">Giờ thi đấu</span>
+                        <strong className="text-slate-800 text-sm">
+                          {new Date(selectedTicket.order.startTime).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} -{' '}
+                          {new Date(selectedTicket.order.endTime).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                        </strong>
+                      </div>
+                      <div className="p-3 bg-slate-50 rounded-xl">
+                        <span className="text-slate-400 block">Thành viên trong nhóm</span>
+                        <strong className="text-slate-800">
+                          {selectedTicket.order.booker} {selectedTicket.order.members.length > 0 && `, ${selectedTicket.order.members.join(', ')}`}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                  <h2 className="font-bold text-slate-800 mb-4">Danh Sách Vé Của Bạn ({tickets.length})</h2>
+                  {tickets.length === 0 ? (
+                    <p className="text-center py-8 text-xs text-slate-400">Chưa có vé nào. Hãy đặt sân mới hoặc nhập mã mời từ bạn bè!</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {tickets.map(({ order, qrCodeData }) => (
+                        <div
+                          key={order._id}
+                          onClick={() => setSelectedTicket({ order, qrCodeData })}
+                          className="p-4 rounded-2xl border border-slate-200 hover:border-blue-400 cursor-pointer flex justify-between items-center transition"
+                        >
+                          <div>
+                            <h4 className="font-bold text-slate-800">{order.courtName}</h4>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {new Date(order.startTime).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} -{' '}
+                              {new Date(order.endTime).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} • Mã mời: <strong className="font-mono text-indigo-600">{order.inviteCode}</strong>
+                            </p>
+                          </div>
+                          <span className="px-3 py-1.5 bg-blue-50 text-blue-600 text-xs font-bold rounded-xl">Mở QR →</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<UserDashboard />);
+  </script>
+</body>
+</html>
