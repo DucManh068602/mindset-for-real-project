@@ -4,6 +4,7 @@ const multer = require('multer');
 const Conversation = require('../models/Conversation');
 const { callGeminiAPI, getCachedResponse, cacheResponse, generateCacheKey, getKeyStatus } = require('../services/geminiKeyRotation');
 
+// Cấu hình upload ảnh (tối đa 5 ảnh, mỗi ảnh ≤ 10MB)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -16,10 +17,12 @@ const upload = multer({
   }
 });
 
+// Chuyển buffer ảnh sang base64 để gửi lên Gemini API
 function bufferToBase64(buffer) {
   return buffer.toString('base64');
 }
 
+// API gửi tin nhắn chat (có thể kèm ảnh)
 router.post('/send', upload.array('images', 5), async (req, res) => {
   try {
     const { sessionId, message, settings } = req.body;
@@ -34,10 +37,12 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
     }
     const images = req.files || [];
     
+    // Kiểm tra bắt buộc: phải có sessionId và message
     if (!sessionId || !message) {
-      return res.status(400).json({ error: 'sessionId and message are required' });
+      return res.status(400).json({ error: 'sessionId và message là bắt buộc' });
     }
 
+    // Tìm hoặc tạo cuộc trò chuyện mới trong DB
     let conversation = await Conversation.findOne({ sessionId });
     
     if (!conversation) {
@@ -50,15 +55,17 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
       });
     }
 
+    // Tạo khóa cache dựa trên sessionId + nội dung tin nhắn
     const cacheKey = generateCacheKey('chat', sessionId, message);
     const cached = getCachedResponse(cacheKey);
     
     let aiResponse;
     let keyIndexUsed = -1;
     
+    // Nếu có cache thì trả về ngay, KHÔNG gọi API Gemini (tiết kiệm key)
     if (cached) {
       aiResponse = cached;
-      keyIndexUsed = -2;
+      keyIndexUsed = -2; // Đánh dấu là lấy từ cache
     } else {
       const history = conversation.messages.slice(-10).map(m => ({
         role: m.role,
@@ -94,6 +101,7 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
         };
       }
 
+      // Gọi Gemini API qua dịch vụ key rotation (tự động xoay key nếu bị 429)
       const result = await callGeminiAPI('generateContent', payload, {
         model: parsedSettings?.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash'
       });
@@ -108,9 +116,11 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
       }
       keyIndexUsed = result.keyIndex;
 
+      // Lưu kết quả vào cache (TTL 30 phút) để lần sau không gọi lại API
       cacheResponse(cacheKey, aiResponse, 1800);
     }
 
+    // Lưu tin nhắn của người dùng vào cuộc trò chuyện
     const userMessage = {
       role: 'user',
       content: message,
@@ -128,6 +138,7 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
 
     conversation.messages.push(userMessage);
 
+    // Lưu tin nhắn trả lời của AI (kèm index của key đã dùng)
     conversation.messages.push({
       role: 'assistant',
       content: aiResponse,
@@ -136,6 +147,7 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
       keyIndexUsed
     });
 
+    // Cập nhật thống kê cuộc trò chuyện
     conversation.stats.totalMessages += 2;
     conversation.stats.totalTokens += estimateTokens(message) + estimateTokens(aiResponse);
     
@@ -143,8 +155,10 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
       conversation.title = message.substring(0, 50);
     }
 
+    // Lưu cuộc trò chuyện vào DB
     await conversation.save();
 
+    // Trả về phản hồi cho client
     res.json({
       response: aiResponse,
       conversation: {
@@ -159,12 +173,13 @@ router.post('/send', upload.array('images', 5), async (req, res) => {
   } catch (error) {
     console.error('Chat error:', error);
     res.status(500).json({ 
-      error: 'Failed to generate response',
+      error: 'Không thể tạo phản hồi',
       details: error.message 
     });
   }
 });
 
+// Lấy lịch sử chat theo sessionId
 router.get('/history/:sessionId', async (req, res) => {
   try {
     const { sessionId } = req.params;
@@ -191,6 +206,7 @@ router.get('/history/:sessionId', async (req, res) => {
   }
 });
 
+// Lấy danh sách phiên chat
 router.get('/sessions', async (req, res) => {
   try {
     const { userId, limit = 20 } = req.query;
@@ -208,6 +224,7 @@ router.get('/sessions', async (req, res) => {
   }
 });
 
+// Xóa một phiên chat
 router.delete('/session/:sessionId', async (req, res) => {
   try {
     await Conversation.deleteOne({ sessionId: req.params.sessionId });
@@ -217,6 +234,7 @@ router.delete('/session/:sessionId', async (req, res) => {
   }
 });
 
+// Cập nhật tiêu đề phiên chat
 router.put('/session/:sessionId', async (req, res) => {
   try {
     const { title, settings } = req.body;
@@ -231,10 +249,12 @@ router.put('/session/:sessionId', async (req, res) => {
   }
 });
 
+// Ước lượng số token từ văn bản
 function estimateTokens(text) {
   return Math.ceil(text.length / 4);
 }
 
+// API xem trạng thái các key Gemini (để giám sát rate limit)
 router.get('/key-status', (req, res) => {
   res.json({ keyStatus: getKeyStatus() });
 });

@@ -4,6 +4,7 @@ const multer = require('multer');
 const Conversation = require('../models/Conversation');
 const { callGeminiVisionAPI, getCachedResponse, cacheResponse, generateCacheKey } = require('../services/geminiKeyRotation');
 
+// Cấu hình upload ảnh (tối đa 1 ảnh, mỗi ảnh ≤ 10MB)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -16,10 +17,12 @@ const upload = multer({
   }
 });
 
+// Chuyển buffer ảnh sang base64 để gửi lên Gemini API
 function bufferToBase64(buffer) {
   return buffer.toString('base64');
 }
 
+// API phân tích ảnh (tải lên 1 ảnh, AI mô tả chi tiết)
 router.post('/analyze', upload.single('image'), async (req, res) => {
   try {
     const { sessionId, prompt } = req.body;
@@ -44,14 +47,17 @@ router.post('/analyze', upload.single('image'), async (req, res) => {
         settings: {}
       });
     }
+    // Chuyển ảnh thành base64 và lấy loại mime
 
     const base64Image = bufferToBase64(file.buffer);
     const mimeType = file.mimetype;
     
+    // Prompt mặc định nếu người dùng không cung cấp
     const analysisPrompt = prompt || 'Describe this image in detail. What objects, people, text, or scenes do you see?';
     
     const cacheKey = generateCacheKey('image', sessionId, base64Image.substring(0, 100));
     const cached = getCachedResponse(cacheKey);
+    // Tạo khóa cache và kiểm tra xem đã có kết quả chưa
     
     let analysis;
     let keyIndexUsed = -1;
@@ -59,6 +65,7 @@ router.post('/analyze', upload.single('image'), async (req, res) => {
     if (cached) {
       analysis = cached;
       keyIndexUsed = -2;
+    // Nếu có cache thì trả về ngay, KHÔNG gọi API
     } else {
       const payload = {
         contents: [{
@@ -83,6 +90,7 @@ router.post('/analyze', upload.single('image'), async (req, res) => {
       });
       
       analysis = result.data.candidates[0].content.parts[0].text;
+      // Gọi Gemini Vision API qua dịch vụ key rotation (tự động xoay key nếu bị 429)
       keyIndexUsed = result.keyIndex;
       
       cacheResponse(cacheKey, analysis, 3600);
@@ -92,6 +100,7 @@ router.post('/analyze', upload.single('image'), async (req, res) => {
       role: 'user',
       content: analysisPrompt,
       type: 'image',
+      // Lưu kết quả vào cache (TTL 1 giờ)
       metadata: {
         imageUrl: `data:${mimeType};base64,${base64Image}`,
         imageAnalysis: analysis
@@ -134,13 +143,14 @@ router.post('/analyze', upload.single('image'), async (req, res) => {
   } catch (error) {
     console.error('Image analysis error:', error);
     res.status(500).json({ 
-      error: 'Failed to analyze image',
+      error: 'Không thể phân tích ảnh',
       details: error.message 
     });
   }
 });
 
 router.post('/search', async (req, res) => {
+// API tìm kiếm ảnh (dựa trên từ khóa, AI mô tả các khái niệm ảnh)
   try {
     const { sessionId, query } = req.body;
     
@@ -189,6 +199,7 @@ router.post('/search', async (req, res) => {
       results = result.data.candidates[0].content.parts[0].text;
       keyIndexUsed = result.keyIndex;
       
+      // Gọi Gemini API qua dịch vụ key rotation (tự động xoay key nếu bị 429)
       cacheResponse(cacheKey, results, 1800);
     }
 
@@ -197,6 +208,7 @@ router.post('/search', async (req, res) => {
       content: `Search images for: ${query}`,
       type: 'image',
       metadata: { imageAnalysis: results }
+      // Lưu kết quả vào cache (TTL 30 phút)
     });
 
     conversation.messages.push({
@@ -228,12 +240,13 @@ router.post('/search', async (req, res) => {
   } catch (error) {
     console.error('Image search error:', error);
     res.status(500).json({ 
-      error: 'Failed to search images',
+      error: 'Không thể tìm kiếm ảnh',
       details: error.message 
     });
   }
 });
 
+// API so sánh ảnh (tải lên ít nhất 2 ảnh, AI tìm điểm giống và khác nhau)
 router.post('/compare', upload.array('images', 5), async (req, res) => {
   try {
     const { sessionId, prompt } = req.body;
@@ -286,6 +299,7 @@ router.post('/compare', upload.array('images', 5), async (req, res) => {
 
     conversation.messages.push({
       role: 'user',
+      // Gọi Gemini Vision API qua dịch vụ key rotation (tự động xoay key nếu bị 429)
       content: comparePrompt,
       type: 'image',
       metadata: { imageAnalysis: comparison }
@@ -319,12 +333,13 @@ router.post('/compare', upload.array('images', 5), async (req, res) => {
   } catch (error) {
     console.error('Image comparison error:', error);
     res.status(500).json({ 
-      error: 'Failed to compare images',
+      error: 'Không thể so sánh ảnh',
       details: error.message 
     });
   }
 });
 
+// Ước lượng số token từ văn bản
 function estimateTokens(text) {
   return Math.ceil(text.length / 4);
 }

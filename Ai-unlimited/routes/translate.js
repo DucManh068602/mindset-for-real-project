@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Conversation = require('../models/Conversation');
+// Import các hàm xử lý key rotation và cache từ service
 const { callGeminiAPI, getCachedResponse, cacheResponse, generateCacheKey } = require('../services/geminiKeyRotation');
 
 const SUPPORTED_LANGUAGES = {
@@ -27,12 +28,14 @@ const SUPPORTED_LANGUAGES = {
   'tr': 'Turkish'
 };
 
+// API dịch văn bản (hỗ trợ tự động phát hiện ngôn ngữ nguồn)
 router.post('/translate', async (req, res) => {
   try {
     const { sessionId, text, sourceLang, targetLang, context } = req.body;
     
+    // Kiểm tra bắt buộc: sessionId, text và targetLang
     if (!sessionId || !text || !targetLang) {
-      return res.status(400).json({ error: 'sessionId, text, and targetLang are required' });
+      return res.status(400).json({ error: 'sessionId, text và targetLang là bắt buộc' });
     }
 
     let conversation = await Conversation.findOne({ sessionId });
@@ -53,15 +56,17 @@ router.post('/translate', async (req, res) => {
     const sourceLangName = SUPPORTED_LANGUAGES[sourceLanguage] || sourceLanguage;
     const targetLangName = SUPPORTED_LANGUAGES[targetLanguage] || targetLanguage;
     
+    // Tạo khóa cache và kiểm tra xem đã có bản dịch chưa
     const cacheKey = generateCacheKey('translate', sourceLanguage, targetLanguage, text);
     const cached = getCachedResponse(cacheKey);
     
     let translation;
     let keyIndexUsed = -1;
     
+    // Nếu có cache thì trả về ngay, KHÔNG gọi API
     if (cached) {
       translation = cached;
-      keyIndexUsed = -2;
+      keyIndexUsed = -2; // Đánh dấu là lấy từ cache
     } else {
       let prompt;
       
@@ -81,6 +86,7 @@ router.post('/translate', async (req, res) => {
         }
       };
 
+      // Gọi Gemini API qua dịch vụ key rotation (tự động xoay key nếu bị 429)
       const result = await callGeminiAPI('generateContent', payload, {
         model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
       });
@@ -88,6 +94,7 @@ router.post('/translate', async (req, res) => {
       translation = result.data.candidates[0].content.parts[0].text.trim();
       keyIndexUsed = result.keyIndex;
       
+      // Lưu kết quả vào cache (TTL 24 giờ) vì bản dịch ít thay đổi
       cacheResponse(cacheKey, translation, 86400);
     }
 
@@ -145,12 +152,13 @@ router.post('/translate', async (req, res) => {
   } catch (error) {
     console.error('Translation error:', error);
     res.status(500).json({ 
-      error: 'Failed to translate',
+      error: 'Không thể dịch',
       details: error.message 
     });
   }
 });
 
+// API phát hiện ngôn ngữ của văn bản
 router.post('/detect-language', async (req, res) => {
   try {
     const { text } = req.body;
@@ -179,6 +187,7 @@ router.post('/detect-language', async (req, res) => {
         }
       };
 
+      // Gọi Gemini API qua dịch vụ key rotation (tự động xoay key nếu bị 429)
       const apiResult = await callGeminiAPI('generateContent', payload, {
         model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
       });
@@ -194,10 +203,12 @@ router.post('/detect-language', async (req, res) => {
   }
 });
 
+// API lấy danh sách ngôn ngữ được hỗ trợ
 router.get('/languages', (req, res) => {
   res.json({ languages: SUPPORTED_LANGUAGES });
 });
 
+// API dịch nhiều văn bản cùng lúc (batch)
 router.post('/batch-translate', async (req, res) => {
   try {
     const { sessionId, texts, sourceLang, targetLang } = req.body;
@@ -241,6 +252,7 @@ router.post('/batch-translate', async (req, res) => {
           }
         };
 
+        // Gọi Gemini API qua dịch vụ key rotation (tự động xoay key nếu bị 429)
         const result = await callGeminiAPI('generateContent', payload, {
           model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
         });
@@ -269,6 +281,7 @@ router.post('/batch-translate', async (req, res) => {
   }
 });
 
+// Ước lượng số token từ văn bản
 function estimateTokens(text) {
   return Math.ceil(text.length / 4);
 }

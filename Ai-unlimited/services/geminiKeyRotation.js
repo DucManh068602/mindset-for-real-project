@@ -1,4 +1,4 @@
-const NodeCache = require('node-cache');
+﻿const NodeCache = require('node-cache');
 const axios = require('axios');
 const { v4: uuidv4 } = require('uuid');
 const apiKeyService = require('./apiKeyService');
@@ -14,14 +14,14 @@ async function loadKeysFromDB() {
   try {
     dbKeys = await apiKeyService.getActiveKeys();
 
-    // Fallback: nếu DB chưa có key, đọc từ .env GEMINI_API_KEYS và seed vào MongoDB
+    // Fallback: náº¿u DB chÆ°a cÃ³ key, Ä‘á»c tá»« .env GEMINI_API_KEYS vÃ  seed vÃ o MongoDB
     if (dbKeys.length === 0 && process.env.GEMINI_API_KEYS) {
       const envKeys = process.env.GEMINI_API_KEYS.split(',').map(k => k.trim()).filter(Boolean);
       for (const key of envKeys) {
         try {
           await apiKeyService.addKey(key, 'Env key', 0);
         } catch (e) {
-          // Key đã tồn tại, bỏ qua
+          // Key Ä‘Ã£ tá»“n táº¡i, bá» qua
         }
       }
       dbKeys = await apiKeyService.getActiveKeys();
@@ -164,6 +164,12 @@ async function markKeyError(index, error) {
 
 async function callGeminiAPI(endpoint, payload, options = {}) {
   const attempt = options.attempt || 0;
+  const maxAttempts = Math.max(dbKeys.length, 1);
+
+  if (attempt >= maxAttempts) {
+    throw new Error('All available API keys have been exhausted (rate limited or invalid)');
+  }
+
   const { key, index, dbId, warning } = getNextHealthyKey();
   
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${options.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash'}:${endpoint}?key=${key}`;
@@ -182,13 +188,13 @@ async function callGeminiAPI(endpoint, payload, options = {}) {
     const status = error.response?.status;
     const errorData = error.response?.data?.error;
     
-    // Key hỏng / không hợp lệ / model không khả dụng với key này -> tự động thử key khác
+    // Key há»ng / khÃ´ng há»£p lá»‡ / model khÃ´ng kháº£ dá»¥ng vá»›i key nÃ y -> tá»± Ä‘á»™ng thá»­ key khÃ¡c
     const keyBroken =
       (status === 400 && (errorData?.message?.includes('API key not valid') || errorData?.message?.includes('API_KEY_INVALID'))) ||
       status === 401 || status === 403 || status === 404;
     
     if (keyBroken) {
-      // Vô hiệu hóa key lỗi trong DB để không dùng lại
+      // VÃ´ hiá»‡u hÃ³a key lá»—i trong DB Ä‘á»ƒ khÃ´ng dÃ¹ng láº¡i
       const keyDoc = dbKeys[index];
       if (keyDoc) {
         await apiKeyService.updateKey(keyDoc._id, { isActive: false });
@@ -196,13 +202,12 @@ async function callGeminiAPI(endpoint, payload, options = {}) {
         delete keyHealthStatus[index];
         console.warn(`Key #${index} deactivated (status ${status}). Trying another key...`);
       }
-      if (attempt < 5) {
-        return callGeminiAPI(endpoint, payload, { ...options, attempt: attempt + 1 });
-      }
+      return callGeminiAPI(endpoint, payload, { ...options, attempt: attempt + 1 });
     }
     
-    if (status === 429 && options.retry !== false) {
-      return callGeminiAPI(endpoint, payload, { ...options, retry: false, attempt: attempt + 1 });
+    if (status === 429) {
+      console.warn(`Key #${index} rate limited (429). Rotating to next key (attempt ${attempt + 1}/${maxAttempts})...`);
+      return callGeminiAPI(endpoint, payload, { ...options, attempt: attempt + 1 });
     }
     
     throw error;
@@ -210,6 +215,13 @@ async function callGeminiAPI(endpoint, payload, options = {}) {
 }
 
 async function callGeminiVisionAPI(payload, options = {}) {
+  const attempt = options.attempt || 0;
+  const maxAttempts = Math.max(dbKeys.length, 1);
+
+  if (attempt >= maxAttempts) {
+    throw new Error('All available API keys have been exhausted (rate limited or invalid)');
+  }
+
   const { key, index, dbId, warning } = getNextHealthyKey();
   
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${options.model || process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || 'gemini-2.5-flash'}:generateContent?key=${key}`;
@@ -241,13 +253,12 @@ async function callGeminiVisionAPI(payload, options = {}) {
         delete keyHealthStatus[index];
         console.warn(`Key #${index} deactivated (status ${status}). Trying another key...`);
       }
-      if (attempt < 5) {
-        return callGeminiVisionAPI(payload, { ...options, attempt: attempt + 1 });
-      }
+      return callGeminiVisionAPI(payload, { ...options, attempt: attempt + 1 });
     }
     
-    if (status === 429 && options.retry !== false) {
-      return callGeminiVisionAPI(payload, { ...options, retry: false, attempt: attempt + 1 });
+    if (status === 429) {
+      console.warn(`Key #${index} rate limited (429). Rotating to next key (attempt ${attempt + 1}/${maxAttempts})...`);
+      return callGeminiVisionAPI(payload, { ...options, attempt: attempt + 1 });
     }
     
     throw error;
