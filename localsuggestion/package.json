@@ -4,6 +4,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "prestart": "npm run build:client",
+    "build:client": "cd client && npm run build",
     "seed": "node seed.js"
   },
   "dependencies": {

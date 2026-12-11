@@ -9,6 +9,7 @@ const STATUS_LABELS = {
 
 function HospitalCard({ hospital, isEmergency }) {
   const status = STATUS_LABELS[hospital.status] || STATUS_LABELS.closed;
+  const score = typeof hospital.score === 'number' ? hospital.score.toFixed(1) : '—';
   return (
     <div
       className={`p-4 rounded-xl transition shadow-md backdrop-blur ${
@@ -19,12 +20,16 @@ function HospitalCard({ hospital, isEmergency }) {
     >
       <div className="flex justify-between items-start gap-2">
         <div>
-          <h3 className="text-lg font-semibold text-white">{hospital.name}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white">{hospital.name}</h3>
+            <span className="px-2 py-0.5 rounded text-xs font-bold bg-slate-700 text-slate-300">#{hospital.rank}</span>
+          </div>
           <p className="text-slate-300 text-sm mt-1">
             <span className={isEmergency ? 'font-bold text-red-300' : 'font-medium text-blue-300'}>
               {hospital.distanceKm} km
             </span>{' '}
             · {hospital.rating}★ · {hospital.reviews} đánh giá
+            · Score: {score}
           </p>
         </div>
         <span className={`px-2.5 py-1 rounded-full text-xs font-bold shrink-0 ${status.class}`}>
@@ -125,14 +130,14 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <HospitalColumn
             title="Cấp Cứu"
-            subtitle="Bayesian + Ưu tiên khoảng cách (gần = điểm cao)"
+            subtitle="Bayesian 30% · Trạng thái 15% · Khoảng cách 55% (ưu tiên gần)"
             hospitals={emergency}
             isEmergency={true}
             icon={Ambulance}
           />
           <HospitalColumn
             title="Khám Thường"
-            subtitle="Bayesian 50% · Trạng thái 25% · Chất lượng 25%"
+            subtitle="Bayesian 40% · Trạng thái 20% · Khoảng cách 40%"
             hospitals={regular}
             isEmergency={false}
             icon={ClipboardList}
