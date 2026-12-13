@@ -1,0 +1,3 @@
+# Summary
+
+This directory contains summary files for the preventing double bookings project.

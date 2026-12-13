@@ -9,12 +9,6 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Serve static client build and fallback to index.html for SPA routing, except for /api routes
-app.use(express.static(path.join(__dirname, 'client/dist'), { index: 'index.html' }));
-app.get(/^(?!\/api).*/, (req, res) => {
-  res.sendFile(path.join(__dirname, 'client/dist/index.html'));
-});
-
 const STATUS = { open: 100, closing: 50, closed: 10 };
 
 // Dữ liệu mẫu dùng để seed khi database còn trống (demo)
@@ -124,6 +118,26 @@ app.get('/api/hospitals', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// Serve static client build and fallback to index.html for SPA routing, except for /api routes
+app.use(express.static(path.join(__dirname, 'client/dist'), { index: 'index.html' }));
+app.get(/^(?!\/api).*/, (req, res) => {
+  res.sendFile(path.join(__dirname, 'client/dist/index.html'));
+});
+
+// Graceful shutdown: stop MongoMemoryServer if used
+async function shutdown() {
+  console.log('Shutting down...');
+  await mongoose.connection.close();
+  if (mongodInstance) {
+    await mongodInstance.stop();
+    console.log('MongoMemoryServer stopped');
+  }
+  process.exit(0);
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 connectDB()
   .then(seedIfEmpty)

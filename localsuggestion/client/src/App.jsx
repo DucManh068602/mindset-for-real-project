@@ -67,7 +67,7 @@ function HospitalColumn({ title, subtitle, hospitals, isEmergency, icon: Icon })
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {hospitals.map((h) => (
-            <HospitalCard key={h.name} hospital={h} isEmergency={isEmergency} />
+            <HospitalCard key={h._id || h.name} hospital={h} isEmergency={isEmergency} />
           ))}
         </div>
       </div>

@@ -1,0 +1,16 @@
+{
+  "name": "preventing-double-bookings",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Đặt ghế tránh đặt trùng: Redis atomic lock (SET NX EX) + MongoDB + React/Tailwind",
+  "scripts": {
+    "infra": "bash scripts/start.sh infra",
+    "infra:docker": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "dev": "bash scripts/start.sh all",
+    "server": "bash scripts/start.sh server",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build"
+  }
+}
