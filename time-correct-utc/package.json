@@ -1,0 +1,14 @@
+{
+  "name": "time-correct-utc",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Website dat lich tu van / phong van su dung UTC, IANA timezone (PST/PDT <-> GMT+7) voi React + Node.js + MongoDB",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev": "node scripts/dev.js",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start"
+  }
+}
